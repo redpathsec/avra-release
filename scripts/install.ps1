@@ -1,10 +1,10 @@
 # AVRA installer (Windows)
 #
 # One-liner (PowerShell):
-#   irm https://raw.githubusercontent.com/redpathsec/avra/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/redpathsec/avra-release/main/scripts/install.ps1 | iex
 #
 # Pin a version:
-#   $env:AVRA_VERSION="v0.2.0"; irm ... | iex
+#   $env:AVRA_VERSION="v0.2.0"; irm https://raw.githubusercontent.com/redpathsec/avra-release/main/scripts/install.ps1 | iex
 
 param(
     [string]$Version = $env:AVRA_VERSION,
@@ -19,24 +19,30 @@ if (-not $Version) {
 }
 
 if ($Version -eq "latest") {
-    $releaseUrl = "https://github.com/$repo/releases/latest/download/avra-${target}.zip"
-    $checksumUrl = "https://github.com/$repo/releases/latest/download/avra-${target}.zip.sha256"
-} else {
-    $releaseUrl = "https://github.com/$repo/releases/download/$Version/avra-${Version}-${target}.zip"
-    $checksumUrl = "https://github.com/$repo/releases/download/$Version/avra-${Version}-${target}.zip.sha256"
+    try {
+        $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest"
+        $Version = $latest.tag_name
+    } catch {
+        Write-Error "Could not resolve latest AVRA release: $_"
+        exit 1
+    }
 }
+
+$asset = "avra-${Version}-${target}.zip"
+$releaseUrl = "https://github.com/$repo/releases/download/$Version/$asset"
+$checksumUrl = "$releaseUrl.sha256"
 
 $tmpDir = Join-Path $env:TEMP "avra-install-$([System.Guid]::NewGuid().ToString('N').Substring(0,8))"
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 
 try {
     Write-Host "Downloading avra $Version for Windows..."
-    $zipPath = Join-Path $tmpDir "avra.zip"
+    $zipPath = Join-Path $tmpDir $asset
     Invoke-WebRequest -Uri $releaseUrl -OutFile $zipPath
 
     # Verify checksum (best-effort)
     try {
-        $checksumPath = Join-Path $tmpDir "avra.zip.sha256"
+        $checksumPath = Join-Path $tmpDir "$asset.sha256"
         Invoke-WebRequest -Uri $checksumUrl -OutFile $checksumPath
         Write-Host "Verifying checksum..."
         $expected = (Get-Content $checksumPath).Split(' ')[0].Trim()

@@ -4,13 +4,13 @@ set -euo pipefail
 # ── AVRA installer (Linux / macOS) ──
 #
 # One-liner:
-#   curl -fsSL https://raw.githubusercontent.com/redpathsec/avra/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/redpathsec/avra-release/main/scripts/install.sh | bash
 #
 # Pin a version:
-#   curl -fsSL ... | bash -s -- --version v0.2.0
+#   curl -fsSL https://raw.githubusercontent.com/redpathsec/avra-release/main/scripts/install.sh | bash -s -- --version v0.2.0
 #
 # Custom install prefix:
-#   curl -fsSL ... | bash -s -- --prefix /usr/local
+#   curl -fsSL https://raw.githubusercontent.com/redpathsec/avra-release/main/scripts/install.sh | bash -s -- --prefix /usr/local
 
 REPO="redpathsec/avra-release"
 DEFAULT_PREFIX="$HOME/.avra"
@@ -20,8 +20,16 @@ VERSION="latest"
 PREFIX="$DEFAULT_PREFIX"
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --version) VERSION="$2"; shift 2 ;;
-        --prefix)  PREFIX="$2"; shift 2 ;;
+        --version)
+            if [[ $# -lt 2 ]]; then echo "--version requires a value"; exit 1; fi
+            VERSION="$2"
+            shift 2
+            ;;
+        --prefix)
+            if [[ $# -lt 2 ]]; then echo "--prefix requires a value"; exit 1; fi
+            PREFIX="$2"
+            shift 2
+            ;;
         *) echo "Unknown flag: $1"; exit 1 ;;
     esac
 done
@@ -59,33 +67,39 @@ fi
 
 # ── Resolve version ──
 if [ "$VERSION" = "latest" ]; then
-    RELEASE_URL="https://github.com/${REPO}/releases/latest/download/avra-${TARGET}.${EXT}"
-    CHECKSUM_URL="https://github.com/${REPO}/releases/latest/download/avra-${TARGET}.${EXT}.sha256"
-else
-    RELEASE_URL="https://github.com/${REPO}/releases/download/${VERSION}/avra-${VERSION}-${TARGET}.${EXT}"
-    CHECKSUM_URL="https://github.com/${REPO}/releases/download/${VERSION}/avra-${VERSION}-${TARGET}.${EXT}.sha256"
+    VERSION=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+        | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' \
+        | head -n 1)
+    if [ -z "$VERSION" ]; then
+        echo "Could not resolve latest AVRA release"
+        exit 1
+    fi
 fi
+
+ASSET="avra-${VERSION}-${TARGET}.${EXT}"
+RELEASE_URL="https://github.com/${REPO}/releases/download/${VERSION}/${ASSET}"
+CHECKSUM_URL="${RELEASE_URL}.sha256"
 
 # ── Download and verify ──
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 
 echo "Downloading avra ${VERSION} for ${TARGET}..."
-curl -fsSL "$RELEASE_URL" -o "$TMPDIR/avra.${EXT}"
-curl -fsSL "$CHECKSUM_URL" -o "$TMPDIR/avra.${EXT}.sha256" 2>/dev/null || true
+curl -fsSL "$RELEASE_URL" -o "$TMPDIR/$ASSET"
+curl -fsSL "$CHECKSUM_URL" -o "$TMPDIR/$ASSET.sha256" 2>/dev/null || true
 
-if [ -f "$TMPDIR/avra.${EXT}.sha256" ]; then
+if [ -f "$TMPDIR/$ASSET.sha256" ]; then
     echo "Verifying checksum..."
     if command -v sha256sum >/dev/null 2>&1; then
-        (cd "$TMPDIR" && sha256sum -c "avra.${EXT}.sha256" --ignore-missing)
+        (cd "$TMPDIR" && sha256sum -c "$ASSET.sha256")
     elif command -v shasum >/dev/null 2>&1; then
-        (cd "$TMPDIR" && shasum -a 256 -c "avra.${EXT}.sha256" --ignore-missing)
+        (cd "$TMPDIR" && shasum -a 256 -c "$ASSET.sha256")
     fi
 fi
 
 # ── Extract ──
 echo "Extracting..."
-tar -xzf "$TMPDIR/avra.${EXT}" -C "$TMPDIR"
+tar -xzf "$TMPDIR/$ASSET" -C "$TMPDIR"
 
 # ── Install ──
 mkdir -p "$PREFIX/bin"
